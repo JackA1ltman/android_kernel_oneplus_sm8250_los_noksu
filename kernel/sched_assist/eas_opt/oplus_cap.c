@@ -74,24 +74,10 @@ EXPORT_SYMBOL(util_thresh_cvt);
 
 int get_grp_adinfo(struct task_struct *p)
 {
-	struct cgroup_subsys_state *css;
-
 	if (p == NULL)
 		return AD_DF;
 
-	rcu_read_lock();
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
-	css = task_css(p, cpu_cgrp_id);
-#else
-	css = task_css(p, schedtune_cgrp_id);
-#endif
-	if (!css) {
-		rcu_read_unlock();
-		return AD_DF;
-	}
-	rcu_read_unlock();
-
-	switch (css->id) {
+	switch (sa_task_cgroup_id(p)) {
 	case TOPAPP:
 		return AD_TOP;
 	case FGAPP:
@@ -100,11 +86,9 @@ int get_grp_adinfo(struct task_struct *p)
 		return AD_BG;
 	case DEFAULTAPP:
 	case NULLAPP:
-		return AD_DF;
 	default:
 		return AD_DF;
 	}
-	return AD_DF;
 }
 EXPORT_SYMBOL(get_grp_adinfo);
 

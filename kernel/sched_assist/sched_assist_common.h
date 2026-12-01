@@ -406,5 +406,6 @@ static inline void oplus_set_ux_state_lock(struct task_struct *t, int ux_state, 
 #endif /* IS_ENABLED(CONFIG_OPLUS_FEATURE_SCHED_UX_PRIORITY) */
 
 int oplus_ux_task_proc_init(void);
+int sa_task_cgroup_id(struct task_struct *task);
 
 #endif /* _OPLUS_SCHED_COMMON_H_ */

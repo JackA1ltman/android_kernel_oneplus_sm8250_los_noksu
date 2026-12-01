@@ -69,9 +69,6 @@ static char *func_str[LOCK_TYPES] = {
 
 static int get_task_grp_idx(void)
 {
-#ifdef CONFIG_OPLUS_INTERNAL_VERSION
-	struct cgroup_subsys_state *css;
-#endif
 	int ret = GRP_OT;
 
 	if (current->prio < MAX_RT_PRIO)
@@ -82,22 +79,20 @@ static int get_task_grp_idx(void)
 
 #ifdef CONFIG_OPLUS_INTERNAL_VERSION
 	/* More group info can be found in internal version */
-	rcu_read_lock();
-	css = task_css(current, cpu_cgrp_id);
-
-	if (!css) {
-		ret = GRP_OT;
-	} else if (css->id == CGROUP_TOP_APP) {
+	switch (sa_task_cgroup_id(current)) {
+	case CGROUP_TOP_APP:
 		ret = GRP_TA;
-	} else if (css->id == CGROUP_FOREGROUND) {
+		break;
+	case CGROUP_FOREGROUND:
 		ret = GRP_FG;
-	} else if (css->id == CGROUP_BACKGROUND) {
+		break;
+	case CGROUP_BACKGROUND:
 		ret = GRP_BG;
-	} else {
+		break;
+	default:
 		ret = GRP_OT;
+		break;
 	}
-
-	rcu_read_unlock();
 #endif
 
 	return ret;

@@ -15,6 +15,7 @@
 #include <../fs/proc/internal.h>
 #include <linux/thread_info.h>
 #include <linux/cgroup.h>
+#include <linux/kernfs.h>
 
 #include "sched_assist_common.h"
 #include "sched_assist_slide.h"
@@ -297,6 +298,116 @@ inline bool test_task_ux(struct task_struct *task)
 	return false;
 }
 
+#ifdef CONFIG_CGROUP_SCHED
+static int sa_css_cgroup_type(struct cgroup_subsys_state *css)
+{
+	const char *name;
+
+	if (!css || !css->parent || !css->cgroup || !css->cgroup->kn)
+		return SA_CGROUP_DEFAULT;
+
+	name = css->cgroup->kn->name;
+	if (!name)
+		return SA_CGROUP_DEFAULT;
+
+	switch (name[0]) {
+	case 't':
+		if (!strcmp(name, "top-app"))
+			return SA_CGROUP_TOP_APP;
+		if (!strcmp(name, "touch"))
+			return SA_CGROUP_FOREGROUND;
+		break;
+	case 's':
+		if (!strcmp(name, "sstop"))
+			return SA_CGROUP_TOP_APP;
+		if (!strcmp(name, "system-background"))
+			return SA_CGROUP_BACKGROUND;
+		if (!strcmp(name, "systemui") || !strcmp(name, "ssfg") ||
+		    !strcmp(name, "service-foreground"))
+			return SA_CGROUP_FOREGROUND;
+		break;
+	case 'f':
+		if (!strcmp(name, "foreground") ||
+		    !strcmp(name, "foreground_window"))
+			return SA_CGROUP_FOREGROUND;
+		break;
+	case 'n':
+		if (!strcmp(name, "normal-foreground"))
+			return SA_CGROUP_FOREGROUND;
+		break;
+	case 'r':
+		if (!strcmp(name, "restricted-foreground"))
+			return SA_CGROUP_FOREGROUND;
+		if (!strcmp(name, "restricted-background"))
+			return SA_CGROUP_BACKGROUND;
+		break;
+	case 'c':
+		if (!strcmp(name, "camera-background"))
+			return SA_CGROUP_BACKGROUND;
+		if (!strcmp(name, "camera") || !strcmp(name, "camera-daemon"))
+			return SA_CGROUP_FOREGROUND;
+		break;
+	case 'd':
+		if (!strcmp(name, "display"))
+			return SA_CGROUP_FOREGROUND;
+		if (!strcmp(name, "dex2oat"))
+			return SA_CGROUP_BACKGROUND;
+		break;
+	case 'm':
+		if (!strcmp(name, "multimedia"))
+			return SA_CGROUP_FOREGROUND;
+		break;
+	case 'b':
+		if (!strcmp(name, "background") || !strcmp(name, "bg"))
+			return SA_CGROUP_BACKGROUND;
+		break;
+	case 'h':
+		if (!strcmp(name, "h-background"))
+			return SA_CGROUP_BACKGROUND;
+		break;
+	case 'l':
+		if (!strcmp(name, "l-background"))
+			return SA_CGROUP_BACKGROUND;
+		break;
+	default:
+		break;
+	}
+
+	return SA_CGROUP_DEFAULT;
+}
+
+int sa_task_cgroup_id(struct task_struct *task)
+{
+	struct cgroup_subsys_state *css;
+	int grp = SA_CGROUP_DEFAULT;
+
+	if (!task)
+		return 0;
+
+	rcu_read_lock();
+	css = task_css(task, cpu_cgrp_id);
+	if (css && css->parent) {
+		grp = sa_css_cgroup_type(css);
+	}
+#if IS_ENABLED(CONFIG_SCHED_TUNE)
+	else {
+		css = task_css(task, schedtune_cgrp_id);
+		if (css && css->parent)
+			grp = sa_css_cgroup_type(css);
+	}
+#endif
+	rcu_read_unlock();
+
+	return grp;
+}
+#else
+int sa_task_cgroup_id(struct task_struct *task)
+{
+	return task ? 1 : 0;
+}
+#endif
+EXPORT_SYMBOL(sa_task_cgroup_id);
+
 #ifdef CONFIG_OPLUS_FEATURE_SCHED_SPREAD
 #define NR_IMBALANCE_THRESHOLD (24)
 void update_rq_nr_imbalance(int cpu)
@@ -326,13 +437,7 @@ bool should_force_spread_tasks(void) {
 #ifdef CONFIG_CGROUP_SCHED
 static inline int task_cgroup_id(struct task_struct *task)
 {
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
-	struct cgroup_subsys_state *css = task_css(task, cpu_cgrp_id);
-#else
-	struct cgroup_subsys_state *css = task_css(task, schedtune_cgrp_id);
-#endif
-
-	return css ? css->id : -1;
+	return task ? sa_task_cgroup_id(task) : -1;
 }
 #else
 static inline int task_cgroup_id(struct task_struct *task)
@@ -1582,20 +1687,10 @@ static inline bool is_ux_task_prefer_cpu(struct task_struct *task, int cpu)
  */
 bool is_top(struct task_struct *p)
 {
-	struct cgroup_subsys_state *css;
-
 	if (!p)
 		return false;
 
-	rcu_read_lock();
-	css = task_css(p, cpu_cgrp_id);
-	if (!css) {
-		rcu_read_unlock();
-		return false;
-	}
-	rcu_read_unlock();
-
-	return css->id == SA_CGROUP_TOP_APP;
+	return sa_task_cgroup_id(p) == SA_CGROUP_TOP_APP;
 }
 
 bool is_heavy_load_top_task(struct task_struct *p)
@@ -1824,23 +1919,10 @@ static int boost_kill = 1;
 module_param_named(boost_kill, boost_kill, uint, 0644);
 int get_grp(struct task_struct *p)
 {
-	struct cgroup_subsys_state *css;
-
 	if (p == NULL)
-		return false;
-	rcu_read_lock();
-#if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
-	css = task_css(p, cpu_cgrp_id);
-#else
-	css = task_css(p, schedtune_cgrp_id);
-#endif
-	if (!css) {
-		rcu_read_unlock();
-		return false;
-	}
-	rcu_read_unlock();
+		return 0;
 
-	return css->id;
+	return sa_task_cgroup_id(p);
 }
 
 void oplus_boost_kill_signal(int sig, struct task_struct *cur, struct task_struct *p)
@@ -2560,11 +2642,14 @@ int get_st_group_id(struct task_struct *task)
 #if IS_ENABLED(CONFIG_SCHED_TUNE)
 	const int subsys_id = schedtune_cgrp_id;
 	struct cgroup *grp;
+	int id = 0;
 
 	rcu_read_lock();
 	grp = task_cgroup(task, subsys_id);
+	if (grp)
+		id = cgroup_id(grp);
 	rcu_read_unlock();
-	return cgroup_id(grp);
+	return id;
 #else
 	return 0;
 #endif
@@ -2573,7 +2658,7 @@ void cgroup_set_sched_assist_boost_task(struct task_struct *p)
 {
 	if(cgroup_check_set_sched_assist_boost(p)) {
 		int ux_state = p->ux_state;
-		if (get_st_group_id(p) == TOP_APP_GROUP_ID) {
+		if (is_top(p)) {
 			oplus_set_ux_state_lock(p, (ux_state | SA_TYPE_HEAVY), true);
 		} else
 			oplus_set_ux_state_lock(p, (ux_state & ~SA_TYPE_HEAVY), true);

@@ -264,26 +264,16 @@ extern int thread_info_ctrl;
 
 static int get_lock_stats_grp_idx(struct task_struct *task)
 {
-	struct cgroup_subsys_state *css;
-	int ret = U_GRP_OTHER;
-
-	rcu_read_lock();
-	css = task_css(task, cpu_cgrp_id);
-
-	if (!css) {
-		ret = U_GRP_OTHER;
-	} else if (css->id == CGROUP_TOP_APP) {
-		ret = U_GRP_TOP_APP;
-	} else if (css->id == CGROUP_FOREGROUND) {
-		ret = U_GRP_FRONDGROUD;
-	} else if (css->id == CGROUP_BACKGROUND) {
-		ret = U_GRP_BACKGROUND;
-	} else {
-		ret = U_GRP_OTHER;
+	switch (sa_task_cgroup_id(task)) {
+	case CGROUP_TOP_APP:
+		return U_GRP_TOP_APP;
+	case CGROUP_FOREGROUND:
+		return U_GRP_FRONDGROUD;
+	case CGROUP_BACKGROUND:
+		return U_GRP_BACKGROUND;
+	default:
+		return U_GRP_OTHER;
 	}
-
-	rcu_read_unlock();
-	return ret;
 }
 
 static inline bool curr_is_ux_thread_nolimit(void)
