@@ -989,7 +989,8 @@ static struct sched_entity *pick_eevdf(struct cfs_rq *cfs_rq, bool protect)
 		return curr && curr->on_rq ? curr : se;
 
 	if (sched_feat(PICK_BUDDY) &&
-	    cfs_rq->next && entity_eligible(cfs_rq, cfs_rq->next))
+	    cfs_rq->next && cfs_rq->next->on_rq &&
+	    entity_eligible(cfs_rq, cfs_rq->next))
 		return cfs_rq->next;
 
 	if (curr && (!curr->on_rq || !entity_eligible(cfs_rq, curr)))
@@ -8797,7 +8798,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 
 #ifdef CONFIG_OPLUS_FEATURE_AUDIO_OPT
 	if (unlikely(is_small_task(p))) {
-		set_next_buddy(pse);
+		set_next_buddy(&p->se);
 		cancel_protect = true;
 		goto preempt;
 	}
@@ -8806,7 +8807,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 #ifdef CONFIG_OPLUS_FEATURE_SCHED_UX_PRIORITY
 	oplus_check_preempt_wakeup_in_list(rq, p, curr, &preempt, &nopreempt);
 	if (preempt) {
-		set_next_buddy(pse);
+		set_next_buddy(&p->se);
 		cancel_protect = true;
 		goto preempt;
 	}
@@ -8814,7 +8815,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 		return;
 #else
 	if (should_ux_preempt_wakeup(p, curr)) {
-		set_next_buddy(pse);
+		set_next_buddy(&p->se);
 		cancel_protect = true;
 		goto preempt;
 	} else if (test_task_ux(curr))
@@ -8835,7 +8836,7 @@ static void check_preempt_wakeup(struct rq *rq, struct task_struct *p, int wake_
 		return;
 
 	if (sched_feat(NEXT_BUDDY))
-		set_next_buddy(pse);
+		set_next_buddy(&p->se);
 
 pick:
 	if (pick_eevdf(cfs_rq, !cancel_protect) == pse)
@@ -8980,7 +8981,8 @@ again:
 #endif
 
 #ifdef CONFIG_FAIR_GROUP_SCHED
-	if (prev->sched_class != &fair_sched_class)
+	if (prev->sched_class != &fair_sched_class ||
+	    unlikely(throttled_hierarchy(cfs_rq_of(&prev->se))))
 		goto simple;
 
 	if (prev != p) {
