@@ -313,7 +313,10 @@ void android_rvh_place_entity_handler(void *unused, struct cfs_rq *cfs_rq, struc
 	default:
 		break;
 	}
-	adjust_time = clamp_val(adjust_time, 0, se->vruntime);
+	/*
+	 * EEVDF place_entity() clamps the signed vruntime delta to max_boost
+	 * and recomputes se->deadline / se->vlag afterwards.
+	 */
 	se->vruntime -= adjust_time;
 	if (unlikely(eas_opt_debug_enable))
 		trace_printk("[eas_opt]: common:%s, pid: %d, cpu: %d, group_id: %d, adjust_time: %u, adjust_after_vtime: %llu\n",

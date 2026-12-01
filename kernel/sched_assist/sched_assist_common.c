@@ -3340,10 +3340,14 @@ void account_ux_runtime(struct rq *rq, struct task_struct *curr)
 	if (curr->total_exec > limit) {
 		list_del_init(&curr->ux_entry);
 		put_task_struct(curr);
+		resched_curr(rq);
 	} else {
 		/* if ux slice has expired but total exectime not, just requeue without put/get task_struct */
 		list_del_init(&curr->ux_entry);
 		insert_ux_task_into_list_ordered(curr, rq);
+		if (!list_empty(&rq->ux_thread_list) &&
+		    list_first_entry(&rq->ux_thread_list, struct task_struct, ux_entry) != curr)
+			resched_curr(rq);
 	}
 }
 
