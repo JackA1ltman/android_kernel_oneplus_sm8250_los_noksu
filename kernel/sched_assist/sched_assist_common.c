@@ -188,12 +188,14 @@ static inline struct task_struct *task_of(struct sched_entity *se)
 
 static int entity_before(struct sched_entity *a, struct sched_entity *b)
 {
-	return (s64)(a->vruntime - b->vruntime) < 0;
+	return (s64)(READ_ONCE(a->vruntime) - READ_ONCE(b->vruntime)) < 0;
 }
 
 static int entity_over(struct sched_entity *a, struct sched_entity *b)
 {
-	return (s64)(a->vruntime - b->vruntime) > (s64)ux_max_over_thresh * S2NS_T;
+	s64 delta = (s64)(READ_ONCE(a->vruntime) - READ_ONCE(b->vruntime));
+
+	return delta > (s64)ux_max_over_thresh * S2NS_T;
 }
 
 noinline int tracing_mark_write(const char *buf)
@@ -1781,7 +1783,7 @@ retry:
 		rq = cpu_rq(cpu);
 		curr = rq->curr;
 
-		if (!cpu_online(cpu) || !cpu_isolated(cpu))
+		if (!cpu_online(cpu) || cpu_isolated(cpu))
 			continue;
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 4, 0))
@@ -2431,12 +2433,27 @@ static ssize_t proc_ux_state_read(struct file *file, char __user *buf,
 	int ux_state = -1;
 	size_t len = 0;
 	int grp_id = 0;
+	int pid = -1;
+	u64 inherit_ux = 0;
+	int inherit_futex = 0, inherit_mutex = 0, inherit_rwsem = 0, inherit_binder = 0;
+#ifdef CONFIG_OPLUS_UX_IM_FLAG
+	int ux_im_flag = 0;
+#endif
 
 	task = get_proc_task(file_inode(file));
 	if (!task) {
 		return -ESRCH;
 	}
 	ux_state = task->ux_state;
+	pid = task->pid;
+	inherit_ux = atomic64_read(&task->inherit_ux);
+	inherit_futex = test_inherit_ux(task, INHERIT_UX_FUTEX);
+	inherit_mutex = test_inherit_ux(task, INHERIT_UX_MUTEX);
+	inherit_rwsem = test_inherit_ux(task, INHERIT_UX_RWSEM);
+	inherit_binder = test_inherit_ux(task, INHERIT_UX_BINDER);
+#ifdef CONFIG_OPLUS_UX_IM_FLAG
+	ux_im_flag = task->ux_im_flag;
+#endif
 #ifdef CONFIG_OPLUS_FEATURE_SCHED_SPREAD
 	grp_id = task_cgroup_id(task);
 #endif
@@ -2445,16 +2462,14 @@ static ssize_t proc_ux_state_read(struct file *file, char __user *buf,
 #ifdef CONFIG_OPLUS_UX_IM_FLAG
 	len = snprintf(buffer, sizeof(buffer),
 		"pid=%d ux_state=0x%08x inherit=%llx(fu:%d mu:%d rw:%d bi:%d) grp_id=%d ux_im_flag=%d\n",
-		task->pid, ux_state, task->inherit_ux,
-		test_inherit_ux(task, INHERIT_UX_FUTEX), test_inherit_ux(task, INHERIT_UX_MUTEX),
-		test_inherit_ux(task, INHERIT_UX_RWSEM), test_inherit_ux(task, INHERIT_UX_BINDER),
-		grp_id, task->ux_im_flag);
+		pid, ux_state, inherit_ux,
+		inherit_futex, inherit_mutex, inherit_rwsem, inherit_binder,
+		grp_id, ux_im_flag);
 #else
 	len = snprintf(buffer, sizeof(buffer),
 		"pid=%d ux_state=0x%08x inherit=%llx(fu:%d mu:%d rw:%d bi:%d) grp_id=%d\n",
-		task->pid, ux_state, task->inherit_ux,
-		test_inherit_ux(task, INHERIT_UX_FUTEX), test_inherit_ux(task, INHERIT_UX_MUTEX),
-		test_inherit_ux(task, INHERIT_UX_RWSEM), test_inherit_ux(task, INHERIT_UX_BINDER),
+		pid, ux_state, inherit_ux,
+		inherit_futex, inherit_mutex, inherit_rwsem, inherit_binder,
 		grp_id);
 #endif
 
