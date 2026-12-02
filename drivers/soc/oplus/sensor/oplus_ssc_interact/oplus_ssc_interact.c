@@ -488,21 +488,34 @@ static int __init ssc_interactive_init(void)
 	lb_chek = of_find_node_with_property(NULL, "use_lb_algo");
 	if (NULL != lb_chek) {
 		rc = of_property_read_u32(lb_chek, "use_lb_algo", &lb_value);
-		if (0 == rc && 1 == lb_value) {
-#if IS_ENABLED(CONFIG_DRM_PANEL_NOTIFY)
-			ssc_cxt->notify_work_retry = 10;
-			ssc_cxt->notify_work_regiseted = false;
-			INIT_DELAYED_WORK(&ssc_cxt->regiseter_lcd_notify_work, ssc_regiseter_lcd_notify_work);
-			schedule_delayed_work(&ssc_cxt->regiseter_lcd_notify_work, msecs_to_jiffies(1500));
-#else
-			ssc_cxt->nb.notifier_call = lcdinfo_callback;
-			register_lcdinfo_notifier(&ssc_cxt->nb);
-#endif
-		} else {
-			pr_err("Does not support low light mode");
+		of_node_put(lb_chek);
+	}
+	if (0 != rc || 1 != lb_value) {
+		uint32_t als_type = 0;
+
+		lb_chek = of_find_node_with_property(NULL, "als-type");
+		if (NULL != lb_chek) {
+			if (of_property_read_u32(lb_chek, "als-type", &als_type) == 0 &&
+			    als_type == 2) {
+				lb_value = 1;
+				rc = 0;
+			}
+			of_node_put(lb_chek);
 		}
+	}
+	if (0 == rc && 1 == lb_value) {
+#if IS_ENABLED(CONFIG_DRM_PANEL_NOTIFY)
+		ssc_cxt->notify_work_retry = 10;
+		ssc_cxt->notify_work_regiseted = false;
+		INIT_DELAYED_WORK(&ssc_cxt->regiseter_lcd_notify_work, ssc_regiseter_lcd_notify_work);
+		schedule_delayed_work(&ssc_cxt->regiseter_lcd_notify_work, msecs_to_jiffies(1500));
+#else
+		ssc_cxt->nb.notifier_call = lcdinfo_callback;
+		register_lcdinfo_notifier(&ssc_cxt->nb);
+		pr_info("register lcdinfo notifier success\n");
+#endif
 	} else {
-		pr_err("Does not support low light mode");
+		pr_err("Does not support low light mode\n");
 	}
 
 	err = sysfs_create_group(&ssc_cxt->mdev.this_device->kobj, &ssc_interactive_attribute_group);

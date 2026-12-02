@@ -1475,7 +1475,8 @@ int dsi_panel_set_backlight(struct dsi_panel *panel, u32 bl_lvl)
 #endif
 	DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
 //#ifdef OPLUS_BUG_STABILITY
-	if(!strcmp(panel->name,"samsung amb655xl08 amoled fhd+ panel")) {
+	if (!strcmp(panel->name, "samsung amb655xl08 amoled fhd+ panel") ||
+	    !strcmp(panel->name, "samsung amb655uv01 amoled fhd+ panel with DSC")) {
 		lcdinfo_notify(LCM_BRIGHTNESS_TYPE, &bl_lvl);
 		DSI_DEBUG("backlight type:%d lvl:%d\n", bl->type, bl_lvl);
 	}
