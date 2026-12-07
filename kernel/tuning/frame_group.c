@@ -1014,7 +1014,7 @@ struct reciprocal_value schedtune_spc_rdiv;
 #else
 static struct reciprocal_value schedtune_spc_rdiv;
 #endif
-static long schedtune_margin(unsigned long util, long boost)
+static long schedtune_margin_cap(unsigned long util, unsigned long cap, long boost)
 {
 	long long margin = 0;
 
@@ -1022,12 +1022,15 @@ static long schedtune_margin(unsigned long util, long boost)
 	 * Signal proportional compensation (SPC)
 	 *
 	 * The Boost (B) value is used to compute a Margin (M) which is
-	 * proportional to the complement of the original Signal (S):
-	 *   M = B * (SCHED_CAPACITY_SCALE - S)
+	 * proportional to the complement of the original Signal (S) within
+	 * the target capacity scale (cap):
+	 *   M = B * (cap - S)
 	 * The obtained M could be used by the caller to "boost" S.
 	 */
 	if (boost >= 0) {
-		margin = SCHED_CAPACITY_SCALE - util;
+		if (util >= cap)
+			return 0;
+		margin = cap - util;
 		margin *= boost;
 	} else
 		margin = -util * boost;
@@ -1040,12 +1043,26 @@ static long schedtune_margin(unsigned long util, long boost)
 	return margin;
 }
 
+static long schedtune_margin(unsigned long util, long boost)
+{
+	return schedtune_margin_cap(util, SCHED_CAPACITY_SCALE, boost);
+}
+
 static long schedtune_grp_margin(unsigned long util, int stune_boost)
 {
 	if (stune_boost == 0 || util == 0)
 		return 0;
 
 	return schedtune_margin(util, stune_boost);
+}
+
+static long schedtune_grp_freq_margin(unsigned long util, unsigned long cap,
+				      int stune_boost)
+{
+	if (stune_boost == 0 || util == 0)
+		return 0;
+
+	return schedtune_margin_cap(util, cap, stune_boost);
 }
 
 static struct oplus_sched_cluster *best_cluster(struct frame_group *grp)
@@ -1284,6 +1301,7 @@ bool fbg_freq_policy_util(unsigned int policy_flags, const struct cpumask *query
 	unsigned long boosted_policy_util = 0;
 	u64 wallclock = fbg_ktime_get_ns();
 	unsigned int first_cpu = cpumask_first(query_cpus);
+	unsigned long cpu_cap = capacity_orig_of(first_cpu) ?: SCHED_CAPACITY_SCALE;
 
 	if (!__frame_boost_enabled())
 		return false;
@@ -1310,8 +1328,11 @@ bool fbg_freq_policy_util(unsigned int policy_flags, const struct cpumask *query
 			grp->policy_util = update_freq_policy_util(grp, wallclock, policy_flags);
 
 		policy_util = grp->policy_util;
-		boosted_policy_util = policy_util +
-			schedtune_grp_margin(policy_util, stune_boost[BOOST_DEF_FREQ]);
+		boosted_policy_util = clamp_t(long,
+			(long)policy_util +
+			schedtune_grp_freq_margin(policy_util, cpu_cap,
+						  stune_boost[BOOST_DEF_FREQ]),
+			0, (long)cpu_cap);
 	}
 
 unlock_fbg:
@@ -1334,8 +1355,11 @@ unlock_fbg:
 	boosted_policy_util = 0;
 	if (valid_freq_querys(query_cpus, grp)) {
 		policy_util = grp->policy_util;
-		boosted_policy_util = policy_util +
-			schedtune_grp_margin(policy_util, stune_boost[BOOST_SF_FREQ]);
+		boosted_policy_util = clamp_t(long,
+			(long)policy_util +
+			schedtune_grp_freq_margin(policy_util, cpu_cap,
+						  stune_boost[BOOST_SF_FREQ]),
+			0, (long)cpu_cap);
 	}
 
 	raw_spin_unlock_irqrestore(&sf_fbg_lock, flags);

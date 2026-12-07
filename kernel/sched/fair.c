@@ -6622,7 +6622,7 @@ static int wake_affine(struct sched_domain *sd, struct task_struct *p,
 struct reciprocal_value schedtune_spc_rdiv;
 
 static long
-schedtune_margin(unsigned long signal, long boost)
+schedtune_margin_cap(unsigned long signal, unsigned long cap, long boost)
 {
 	long long margin = 0;
 
@@ -6630,12 +6630,15 @@ schedtune_margin(unsigned long signal, long boost)
 	 * Signal proportional compensation (SPC)
 	 *
 	 * The Boost (B) value is used to compute a Margin (M) which is
-	 * proportional to the complement of the original Signal (S):
-	 *   M = B * (SCHED_CAPACITY_SCALE - S)
+	 * proportional to the complement of the original Signal (S) within
+	 * the target capacity scale (cap):
+	 *   M = B * (cap - S)
 	 * The obtained M could be used by the caller to "boost" S.
 	 */
 	if (boost >= 0) {
-		margin  = SCHED_CAPACITY_SCALE - signal;
+		if (signal >= cap)
+			return 0;
+		margin  = cap - signal;
 		margin *= boost;
 	} else
 		margin = -signal * boost;
@@ -6647,16 +6650,23 @@ schedtune_margin(unsigned long signal, long boost)
 	return margin;
 }
 
+static long
+schedtune_margin(unsigned long signal, long boost)
+{
+	return schedtune_margin_cap(signal, SCHED_CAPACITY_SCALE, boost);
+}
+
 inline long
 schedtune_cpu_margin_with(unsigned long util, int cpu, struct task_struct *p)
 {
 	int boost = schedtune_cpu_boost_with(cpu, p);
+	unsigned long cap = capacity_orig_of(cpu) ?: SCHED_CAPACITY_SCALE;
 	long margin;
 
 	if (boost == 0)
 		margin = 0;
 	else
-		margin = schedtune_margin(util, boost);
+		margin = schedtune_margin_cap(util, cap, boost);
 
 	trace_sched_boost_cpu(cpu, util, margin);
 
@@ -6682,13 +6692,14 @@ unsigned long
 stune_util(int cpu, unsigned long other_util,
 		 struct sched_walt_cpu_load *walt_load)
 {
-	unsigned long util = min_t(unsigned long, SCHED_CAPACITY_SCALE,
+	unsigned long cap = capacity_orig_of(cpu) ?: SCHED_CAPACITY_SCALE;
+	unsigned long util = min_t(unsigned long, cap,
 				   cpu_util_freq(cpu, walt_load) + other_util);
 	long margin = schedtune_cpu_margin_with(util, cpu, NULL);
 
 	trace_sched_boost_cpu(cpu, util, margin);
 
-	return util + margin;
+	return clamp_t(long, (long)util + margin, 0, (long)cap);
 }
 
 #else /* CONFIG_SCHED_TUNE */
