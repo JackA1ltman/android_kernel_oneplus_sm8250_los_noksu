@@ -7,19 +7,19 @@
 };
 
 &CPU4 {
-	dynamic-power-coefficient = <533>;
+	dynamic-power-coefficient = <379>;
 };
 
 &CPU5 {
-	dynamic-power-coefficient = <533>;
+	dynamic-power-coefficient = <379>;
 };
 
 &CPU6 {
-	dynamic-power-coefficient = <533>;
+	dynamic-power-coefficient = <379>;
 };
 
 &CPU7 {
-	dynamic-power-coefficient = <642>;
+	dynamic-power-coefficient = <444>;
 };
 
 &clock_camcc {

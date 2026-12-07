@@ -8176,8 +8176,30 @@ compute_energy(struct task_struct *p, int dst_cpu, struct perf_domain *pd)
 		 */
 		for_each_cpu_and(cpu, pd_mask, cpu_online_mask) {
 #ifdef CONFIG_SCHED_WALT
-			cpu_util = cpu_util_next_walt(cpu, p, dst_cpu);
-			sum_util += cpu_util;
+			{
+				struct task_struct *tsk = (cpu == dst_cpu) ? p : NULL;
+				unsigned long util_freq;
+
+				cpu_util = cpu_util_next_walt(cpu, p, dst_cpu);
+				sum_util += cpu_util;
+
+				/*
+				 * Account for schedtune boost and DL bandwidth
+				 * when estimating the PD frequency state, while
+				 * keeping sum_util unboosted for busy time.
+				 */
+				util_freq = cpu_util;
+#ifdef CONFIG_SCHED_TUNE
+				util_freq = clamp_t(long,
+					(long)util_freq +
+					schedtune_cpu_margin_with(util_freq, cpu, tsk),
+					0, (long)cpu_cap);
+#endif
+				util_freq = min_t(unsigned long,
+						  util_freq + cpu_bw_dl(cpu_rq(cpu)),
+						  cpu_cap);
+				cpu_util = util_freq;
+			}
 #else
 			unsigned int util_cfs;
 			struct task_struct *tsk;
