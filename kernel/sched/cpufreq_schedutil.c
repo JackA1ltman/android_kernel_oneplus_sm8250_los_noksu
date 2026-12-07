@@ -174,11 +174,6 @@ static bool sugov_should_update_freq(struct sugov_policy *sg_policy, u64 time)
 	 * limit once frequency change direction is decided, according
 	 * to the separate rate limits.
 	 */
-
-#ifdef CONFIG_OPLUS_FEATURE_FRAME_BOOST
-	if (sg_policy->flags & SCHED_CPUFREQ_DEF_FRAMEBOOST)
-		return true;
-#endif
 	delta_ns = time - sg_policy->last_freq_update_time;
 	return delta_ns >= sg_policy->min_rate_limit_ns;
 }
@@ -207,11 +202,6 @@ static bool sugov_up_down_rate_limit(struct sugov_policy *sg_policy, u64 time,
 	s64 delta_ns;
 
 	delta_ns = time - sg_policy->last_freq_update_time;
-
-#ifdef CONFIG_OPLUS_FEATURE_FRAME_BOOST
-	if (sg_policy->flags & SCHED_CPUFREQ_DEF_FRAMEBOOST)
-		return false;
-#endif
 
 	if (next_freq > sg_policy->next_freq &&
 	    delta_ns < sg_policy->up_rate_delay_ns)
@@ -873,7 +863,8 @@ static void sugov_walt_adjust(struct sugov_cpu *sg_cpu, unsigned long *util,
 	if (is_hiload && !is_migration)
 		*util = max(*util, sg_policy->hispeed_util);
 
-	if (is_hiload && nl >= mult_frac(cpu_util, NL_RATIO, 100))
+	if (is_hiload && nl >= mult_frac(cpu_util, NL_RATIO, 100) &&
+	    (!sg_policy->hispeed_util || cpu_util >= sg_policy->hispeed_util))
 		*util = *max;
 
 	if (sg_policy->tunables->pl) {
@@ -1017,6 +1008,14 @@ static void sugov_update_single(struct update_util_data *hook, u64 time,
 		/* Restore cached freq as next_freq has changed */
 		sg_policy->cached_raw_freq = sg_policy->prev_cached_raw_freq;
 	}
+
+#ifdef OPLUS_FEATURE_POWER_CPUFREQ
+	sg_policy->update_time = time;
+	if (sugov_time_limit(sg_policy, next_f, flags)) {
+		sg_policy->cached_raw_freq = sg_policy->prev_cached_raw_freq;
+		return;
+	}
+#endif
 
 	/*
 	 * This code runs under rq->lock for the target CPU, so it won't run
@@ -1168,8 +1167,10 @@ sugov_update_shared(struct update_util_data *hook, u64 time, unsigned int flags)
 		next_f = sugov_next_freq_shared(sg_cpu, time);
 #ifdef OPLUS_FEATURE_POWER_CPUFREQ
 		sg_policy->update_time = time;
-		if (sugov_time_limit(sg_policy, next_f, flags))
+		if (sugov_time_limit(sg_policy, next_f, flags)) {
+			sg_policy->cached_raw_freq = sg_policy->prev_cached_raw_freq;
 			goto out;
+		}
 #endif
 
 		if (sg_policy->policy->fast_switch_enabled)
@@ -1754,10 +1755,7 @@ static int sugov_init(struct cpufreq_policy *policy)
 		goto stop_kthread;
 	}
 
-	tunables->up_rate_limit_us = cpufreq_policy_transition_delay_us(policy);
-	tunables->down_rate_limit_us = cpufreq_policy_transition_delay_us(policy);
 	tunables->hispeed_load = DEFAULT_HISPEED_LOAD;
-	tunables->hispeed_freq = 0;
 #ifdef OPLUS_FEATURE_POWER_CPUFREQ
 	tunables->target_loads = default_target_loads;
 	tunables->ntarget_loads = ARRAY_SIZE(default_target_loads);
@@ -1771,12 +1769,21 @@ static int sugov_init(struct cpufreq_policy *policy)
 	switch (policy->cpu) {
 	default:
 	case 0:
+		tunables->up_rate_limit_us = 500;
+		tunables->down_rate_limit_us = 20000;
+		tunables->hispeed_freq = 1248000;
 		tunables->rtg_boost_freq = DEFAULT_CPU0_RTG_BOOST_FREQ;
 		break;
 	case 4:
+		tunables->up_rate_limit_us = 500;
+		tunables->down_rate_limit_us = 10000;
+		tunables->hispeed_freq = 1478400;
 		tunables->rtg_boost_freq = DEFAULT_CPU4_RTG_BOOST_FREQ;
 		break;
 	case 7:
+		tunables->up_rate_limit_us = 1000;
+		tunables->down_rate_limit_us = 5000;
+		tunables->hispeed_freq = 1555200;
 		tunables->rtg_boost_freq = DEFAULT_CPU7_RTG_BOOST_FREQ;
 		break;
 	}
@@ -1784,6 +1791,8 @@ static int sugov_init(struct cpufreq_policy *policy)
 	policy->governor_data = sg_policy;
 	sg_policy->tunables = tunables;
 
+	sg_policy->hispeed_util =
+		target_util(sg_policy, sg_policy->tunables->hispeed_freq);
 	util = target_util(sg_policy, sg_policy->tunables->rtg_boost_freq);
 	sg_policy->rtg_boost_util = util;
 
