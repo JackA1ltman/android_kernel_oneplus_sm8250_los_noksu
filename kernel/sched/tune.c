@@ -118,6 +118,7 @@ struct schedtune {
 	int prefer_idle;
 #ifdef OPLUS_FEATURE_POWER_CPUFREQ
 	unsigned int window_policy;
+	bool window_policy_set;
 #endif
 #ifdef OPLUS_FEATURE_POWER_EFFICIENCY
 	bool discount_wait_time;
@@ -160,7 +161,8 @@ root_schedtune = {
 	.colocate_update_disabled = false,
 #endif
 #ifdef OPLUS_FEATURE_POWER_CPUFREQ
-	.window_policy = 3,
+	.window_policy = WINDOW_STATS_AVG,
+	.window_policy_set = false,
 #endif
 #ifdef OPLUS_FEATURE_POWER_EFFICIENCY
 	.discount_wait_time = false,
@@ -725,14 +727,15 @@ boost_write(struct cgroup_subsys_state *css, struct cftype *cft,
 unsigned int schedtune_window_policy(struct task_struct *p)
 {
 	struct schedtune *st;
-	unsigned int window_policy;
+	unsigned int window_policy = WINDOW_STATS_INVALID_POLICY;
 
 	if (unlikely(!schedtune_initialized))
-		return 0;
+		return WINDOW_STATS_INVALID_POLICY;
 
 	rcu_read_lock();
 	st = task_schedtune(p);
-	window_policy = st->window_policy;
+	if (st && st->window_policy_set)
+		window_policy = st->window_policy;
 	rcu_read_unlock();
 
 	return window_policy;
@@ -804,6 +807,7 @@ window_policy_write(struct cgroup_subsys_state *css, struct cftype *cft,
 		return -EINVAL;
 
 	st->window_policy = window_policy;
+	st->window_policy_set = true;
 
 	return 0;
 }
@@ -934,6 +938,10 @@ schedtune_css_alloc(struct cgroup_subsys_state *parent_css)
 
 	/* Initialize per CPUs boost group support */
 	init_sched_boost(st);
+#ifdef OPLUS_FEATURE_POWER_CPUFREQ
+	st->window_policy = root_schedtune.window_policy;
+	st->window_policy_set = false;
+#endif
 	schedtune_boostgroup_init(st, idx);
 
 	return &st->css;

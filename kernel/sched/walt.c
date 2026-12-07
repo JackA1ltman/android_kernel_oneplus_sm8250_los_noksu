@@ -31,7 +31,7 @@ const char *migrate_type_names[] = {"GROUP_TO_RQ", "RQ_TO_GROUP",
 #define SCHED_FREQ_ACCOUNT_WAIT_TIME 0
 #define SCHED_ACCOUNT_WAIT_TIME 1
 
-#define EARLY_DETECTION_DURATION 9500000
+#define EARLY_DETECTION_DURATION 16000000
 
 static ktime_t ktime_last;
 static bool sched_ktime_suspended;
@@ -107,7 +107,7 @@ unsigned int sysctl_sched_walt_rotate_big_tasks;
 unsigned int walt_rotation_enabled;
 
 #ifdef CONFIG_SCHED_WALT_COBUCK
-__read_mostly unsigned int sysctl_sched_asym_cap_sibling_freq_match_pct = 75;
+__read_mostly unsigned int sysctl_sched_asym_cap_sibling_freq_match_pct = 50;
 __read_mostly unsigned int sysctl_sched_asym_cap_sibling_freq_match_en = 1;
 cpumask_t asym_freq_match_cpus = CPU_MASK_NONE;
 #else
@@ -118,7 +118,7 @@ __read_mostly unsigned int sched_ravg_hist_size = 5;
 static __read_mostly unsigned int sched_io_is_busy = 1;
 
 __read_mostly unsigned int sysctl_sched_window_stats_policy =
-	WINDOW_STATS_MAX_RECENT_AVG;
+	WINDOW_STATS_AVG;
 
 unsigned int sysctl_sched_ravg_window_nr_ticks = (HZ / NR_WINDOWS_PER_SEC);
 
@@ -1132,7 +1132,7 @@ void set_window_start(struct rq *rq)
 unsigned int max_possible_efficiency = 1;
 unsigned int min_possible_efficiency = UINT_MAX;
 
-unsigned int sysctl_sched_conservative_pl;
+unsigned int sysctl_sched_conservative_pl = 1;
 unsigned int sysctl_sched_many_wakeup_threshold = WALT_MANY_WAKEUP_DEFAULT;
 
 #define INC_STEP 8
@@ -1941,20 +1941,25 @@ static void update_history(struct rq *rq, struct task_struct *p,
 	}
 
 	p->ravg.sum = 0;
+	{
+		unsigned int stats_policy = READ_ONCE(sysctl_sched_window_stats_policy);
 #ifdef OPLUS_FEATURE_POWER_CPUFREQ
-	sysctl_sched_window_stats_policy = schedtune_window_policy(p);
-#endif
+		unsigned int st_policy = schedtune_window_policy(p);
 
-	if (sysctl_sched_window_stats_policy == WINDOW_STATS_RECENT) {
-		demand = runtime;
-	} else if (sysctl_sched_window_stats_policy == WINDOW_STATS_MAX) {
-		demand = max;
-	} else {
-		avg = div64_u64(sum, sched_ravg_hist_size);
-		if (sysctl_sched_window_stats_policy == WINDOW_STATS_AVG)
-			demand = avg;
-		else
-			demand = max(avg, runtime);
+		if (st_policy < WINDOW_STATS_INVALID_POLICY)
+			stats_policy = st_policy;
+#endif
+		if (stats_policy == WINDOW_STATS_RECENT) {
+			demand = runtime;
+		} else if (stats_policy == WINDOW_STATS_MAX) {
+			demand = max;
+		} else {
+			avg = div64_u64(sum, sched_ravg_hist_size);
+			if (stats_policy == WINDOW_STATS_AVG)
+				demand = avg;
+			else
+				demand = max(avg, runtime);
+		}
 	}
 	pred_demand = predict_and_update_buckets(p, runtime);
 	demand_scaled = scale_demand(demand);
@@ -3875,9 +3880,7 @@ unlock:
 void sched_set_refresh_rate(enum fps fps)
 {
 	if (HZ == 250 && sysctl_sched_dynamic_ravg_window_enable) {
-		if (fps > FPS90)
-			display_sched_ravg_window_nr_ticks = 2;
-		else if (fps == FPS90)
+		if (fps >= FPS90)
 			display_sched_ravg_window_nr_ticks = 3;
 		else
 			display_sched_ravg_window_nr_ticks = 5;
