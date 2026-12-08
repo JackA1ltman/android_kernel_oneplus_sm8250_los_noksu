@@ -2558,6 +2558,8 @@ void sort_clusters(void)
 	move_list(&cluster_head, &new_head, false);
 }
 
+static void sched_update_updown_migrate_values(bool up);
+
 static void update_all_clusters_stats(void)
 {
 	struct sched_cluster *cluster;
@@ -2586,6 +2588,8 @@ static void update_all_clusters_stats(void)
 	max_possible_capacity = highest_mpc;
 	min_max_possible_capacity = lowest_mpc;
 	walt_update_group_thresholds();
+	sched_update_updown_migrate_values(true);
+	sched_update_updown_migrate_values(false);
 
 	release_rq_locks_irqrestore(cpu_possible_mask, &flags);
 }
@@ -3890,13 +3894,16 @@ void sched_set_refresh_rate(enum fps fps)
 }
 EXPORT_SYMBOL(sched_set_refresh_rate);
 
-/* Migration margins */
+/* Migration margins: [0] Silver->Gold (~70%/60%), [1] Gold->Prime (~85%/75%) */
 unsigned int sysctl_sched_capacity_margin_up[MAX_MARGIN_LEVELS] = {
-			[0 ... MAX_MARGIN_LEVELS-1] = 1078}; /* ~5% margin */
+	[0] = 1462,
+	[1 ... MAX_MARGIN_LEVELS-1] = 1205,
+};
 unsigned int sysctl_sched_capacity_margin_down[MAX_MARGIN_LEVELS] = {
-			[0 ... MAX_MARGIN_LEVELS-1] = 1205}; /* ~15% margin */
+	[0] = 1706,
+	[1 ... MAX_MARGIN_LEVELS-1] = 1365,
+};
 
-#ifdef CONFIG_PROC_SYSCTL
 static void sched_update_updown_migrate_values(bool up)
 {
 	int i = 0, cpu;
@@ -3933,6 +3940,8 @@ static void sched_update_updown_migrate_values(bool up)
 		}
 	}
 }
+
+#ifdef CONFIG_PROC_SYSCTL
 
 int sched_updown_migrate_handler(struct ctl_table *table, int write,
 				void __user *buffer, size_t *lenp,

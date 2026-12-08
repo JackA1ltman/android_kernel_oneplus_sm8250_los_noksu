@@ -233,9 +233,9 @@ unsigned int sysctl_sched_cfs_bandwidth_slice		= 5000UL;
  */
 unsigned int capacity_margin				= 1280;
 unsigned int sched_capacity_margin_up[NR_CPUS] = {
-			[0 ... NR_CPUS-1] = 1078}; /* ~5% margin */
+			[0 ... NR_CPUS-1] = 1462}; /* ~70% upmigrate */
 unsigned int sched_capacity_margin_down[NR_CPUS] = {
-			[0 ... NR_CPUS-1] = 1205}; /* ~15% margin */
+			[0 ... NR_CPUS-1] = 1706}; /* ~60% downmigrate */
 
 #ifdef CONFIG_SCHED_WALT
 /* 1ms default for 20ms window size scaled to 1024 */
@@ -7670,6 +7670,10 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			new_util = max(min_util, new_util);
 			if (new_util > capacity_orig)
 				continue;
+			if (capacity_orig < cpu_rq(i)->rd->max_cpu_capacity.val &&
+			    new_util * sched_capacity_margin_up[i] >
+			    capacity_orig * SCHED_CAPACITY_SCALE)
+				continue;
 
 			/*
 			 * Pre-compute the maximum possible capacity we expect
@@ -7914,8 +7918,39 @@ static void find_best_target(struct sched_domain *sd, cpumask_t *cpus,
 			(fbt_env->placement_boost == SCHED_BOOST_NONE ||
 			!is_full_throttle_boost() ||
 			(fbt_env->placement_boost == SCHED_BOOST_ON_BIG &&
-				!next_group_higher_cap)))
-			break;
+				!next_group_higher_cap))) {
+			int cand = (target_cpu != -1) ? target_cpu : best_idle_cpu;
+
+			/*
+			 * When placing @p onto a lower-capacity cluster pushes
+			 * that CPU past 50% of its capacity, also keep exploring
+			 * the next higher cluster so find_energy_efficient_cpu()
+			 * can run compute_energy() across Silver vs Gold.
+			 * Only add the lower-cluster candidate when the caller
+			 * will actually compare energy across candidates rather
+			 * than short-circuiting to cpumask_first(candidates).
+			 */
+			if (next_group_higher_cap && cand >= 0 &&
+			    !fbt_env->is_rtg && !fbt_env->need_idle &&
+			    fbt_env->placement_boost == SCHED_BOOST_NONE &&
+			    !cpu_isolated(prev_cpu) &&
+			    task_fits_max(p, prev_cpu) &&
+			    !__cpu_overutilized(prev_cpu,
+				p->state == TASK_WAKING ? task_util(p) : 0) &&
+			    (cpu_util_without(cand, p) + task_util_est(p)) >
+			    (capacity_orig_of(cand) >> 1)) {
+				cpumask_set_cpu(cand, cpus);
+				target_cpu = -1;
+				best_idle_cpu = -1;
+				target_max_spare_cap = 0;
+				target_capacity = ULONG_MAX;
+				shallowest_idle_cstate = INT_MAX;
+				best_idle_cuml_util = ULONG_MAX;
+				target_nr_rtg_high_prio = UINT_MAX;
+			} else {
+				break;
+			}
+		}
 
 		/*
 		 * if we are in prefer_idle and have found an idle cpu,
