@@ -37,7 +37,33 @@
 #define DEFAULT_RATE_LIMIT_US 0
 static unsigned int default_above_hispeed_delay[] = {
                   DEFAULT_RATE_LIMIT_US };
+static unsigned int default_silver_above_hispeed_delay[] = {
+	0, 1248000, 19000, 1516800, 39000
+};
 static unsigned int default_target_loads[] = { DEFAULT_TARGET_LOAD };
+static unsigned int default_silver_target_loads[] = {
+	85, 1248000, 90, 1516800, 95
+};
+static unsigned int default_gold_target_loads[] = {
+	80, 1766400, 88
+};
+static unsigned int default_prime_target_loads[] = {
+	80, 2073600, 90
+};
+
+static inline bool is_default_target_loads(const unsigned int *tl)
+{
+	return tl == default_target_loads ||
+	       tl == default_silver_target_loads ||
+	       tl == default_gold_target_loads ||
+	       tl == default_prime_target_loads;
+}
+
+static inline bool is_default_above_hispeed_delay(const unsigned int *ahd)
+{
+	return ahd == default_above_hispeed_delay ||
+	       ahd == default_silver_above_hispeed_delay;
+}
 #endif
 
 struct sugov_tunables {
@@ -815,9 +841,13 @@ static unsigned long sugov_iowait_apply(struct sugov_cpu *sg_cpu, u64 time,
 
 	/*
 	 * @util is already in capacity scale; convert iowait_boost
-	 * into the same scale so we can compare.
+	 * into the same scale so we can compare. On the small cluster
+	 * cap iowait_boost at 60% of cluster capacity so routine flash
+	 * I/O does not pin the little cores to FMAX.
 	 */
 	boost = (sg_cpu->iowait_boost * max) >> SCHED_CAPACITY_SHIFT;
+	if (max < (SCHED_CAPACITY_SCALE >> 1))
+		boost = min_t(unsigned long, boost, mult_frac(max, 60, 100));
 	return max(boost, util);
 }
 
@@ -864,7 +894,7 @@ static void sugov_walt_adjust(struct sugov_cpu *sg_cpu, unsigned long *util,
 		*util = max(*util, sg_policy->hispeed_util);
 
 	if (is_hiload && nl >= mult_frac(cpu_util, NL_RATIO, 100) &&
-	    (!sg_policy->hispeed_util || cpu_util >= sg_policy->hispeed_util))
+	    cpu_util >= mult_frac(*max, 85, 100))
 		*util = *max;
 
 	if (sg_policy->tunables->pl) {
@@ -1479,7 +1509,7 @@ static ssize_t target_loads_store(struct gov_attr_set *attr_set, const char *buf
 		return PTR_ERR(new_target_loads);
 
 	spin_lock_irqsave(&tunables->target_loads_lock, flags);
-	if (tunables->target_loads != default_target_loads)
+	if (!is_default_target_loads(tunables->target_loads))
 		kfree(tunables->target_loads);
 
 	tunables->target_loads = new_target_loads;
@@ -1502,7 +1532,7 @@ static ssize_t above_hispeed_delay_store(struct gov_attr_set *attr_set,
 		return PTR_ERR(new_above_hispeed_delay);
 
 	spin_lock_irqsave(&tunables->above_hispeed_delay_lock, flags);
-	if (tunables->above_hispeed_delay != default_above_hispeed_delay)
+	if (!is_default_above_hispeed_delay(tunables->above_hispeed_delay))
 		kfree(tunables->above_hispeed_delay);
 	tunables->above_hispeed_delay = new_above_hispeed_delay;
 	tunables->nabove_hispeed_delay = ntokens;
@@ -1769,22 +1799,37 @@ static int sugov_init(struct cpufreq_policy *policy)
 	switch (policy->cpu) {
 	default:
 	case 0:
-		tunables->up_rate_limit_us = 500;
-		tunables->down_rate_limit_us = 20000;
-		tunables->hispeed_freq = 1248000;
+		tunables->up_rate_limit_us = 2000;
+		tunables->down_rate_limit_us = 8000;
+		tunables->hispeed_freq = 1075200;
 		tunables->rtg_boost_freq = DEFAULT_CPU0_RTG_BOOST_FREQ;
+#ifdef OPLUS_FEATURE_POWER_CPUFREQ
+		tunables->target_loads = default_silver_target_loads;
+		tunables->ntarget_loads = ARRAY_SIZE(default_silver_target_loads);
+		tunables->above_hispeed_delay = default_silver_above_hispeed_delay;
+		tunables->nabove_hispeed_delay =
+			ARRAY_SIZE(default_silver_above_hispeed_delay);
+#endif
 		break;
 	case 4:
 		tunables->up_rate_limit_us = 500;
 		tunables->down_rate_limit_us = 10000;
 		tunables->hispeed_freq = 1478400;
 		tunables->rtg_boost_freq = DEFAULT_CPU4_RTG_BOOST_FREQ;
+#ifdef OPLUS_FEATURE_POWER_CPUFREQ
+		tunables->target_loads = default_gold_target_loads;
+		tunables->ntarget_loads = ARRAY_SIZE(default_gold_target_loads);
+#endif
 		break;
 	case 7:
 		tunables->up_rate_limit_us = 1000;
 		tunables->down_rate_limit_us = 5000;
 		tunables->hispeed_freq = 1555200;
 		tunables->rtg_boost_freq = DEFAULT_CPU7_RTG_BOOST_FREQ;
+#ifdef OPLUS_FEATURE_POWER_CPUFREQ
+		tunables->target_loads = default_prime_target_loads;
+		tunables->ntarget_loads = ARRAY_SIZE(default_prime_target_loads);
+#endif
 		break;
 	}
 
