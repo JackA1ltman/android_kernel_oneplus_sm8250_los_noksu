@@ -3257,7 +3257,8 @@ static int _sde_parse_prop_check(struct sde_mdss_cfg *cfg,
 		cfg->mdp[0].highest_bank_bit = DEFAULT_SDE_HIGHEST_BANK_BIT;
 
 	if (cfg->ubwc_version == SDE_HW_UBWC_VER_40 &&
-			of_fdt_get_ddrtype() == LP_DDR4_TYPE)
+			(of_fdt_get_ddrtype() == 0x6 ||
+			 of_fdt_get_ddrtype() == LP_DDR4_TYPE))
 		cfg->mdp[0].highest_bank_bit = 0x02;
 
 	cfg->mdp[0].ubwc_static = PROP_VALUE_ACCESS(prop_value, UBWC_STATIC, 0);

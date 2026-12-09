@@ -44,6 +44,7 @@ static u32 a6xx_pwrup_reglist[] = {
 	A6XX_RB_NC_MODE_CNTL,
 	A6XX_TPL1_NC_MODE_CNTL,
 	A6XX_SP_NC_MODE_CNTL,
+	A6XX_RBBM_NC_MODE_CNTL,
 	A6XX_PC_DBG_ECO_CNTL,
 	A6XX_RB_CONTEXT_SWITCH_GMEM_SAVE_RESTORE,
 };
@@ -150,6 +151,32 @@ static void _update_always_on_regs(struct adreno_device *adreno_dev)
 		A6XX_CP_ALWAYS_ON_COUNTER_HI;
 }
 
+static int a6xx_get_fdt_ddrhbb(void)
+{
+	int ch, rank, num_ranks, hbb = -ENOENT;
+
+	for (ch = 0; ch < 4; ch++) {
+		num_ranks = of_fdt_get_ddrrank(ch);
+		if (num_ranks <= 0)
+			continue;
+		for (rank = 0; rank < num_ranks; rank++) {
+			int val = of_fdt_get_ddrhbb(ch, rank);
+
+			if (val >= 13 && val <= 16)
+				hbb = max(hbb, val);
+		}
+	}
+
+	if (hbb < 13) {
+		int val = of_fdt_get_ddrhbb(0, 0);
+
+		if (val >= 13 && val <= 16)
+			hbb = val;
+	}
+
+	return hbb;
+}
+
 static void a6xx_init(struct adreno_device *adreno_dev)
 {
 	struct kgsl_device *device = KGSL_DEVICE(adreno_dev);
@@ -165,10 +192,19 @@ static void a6xx_init(struct adreno_device *adreno_dev)
 			clamp_t(unsigned int, adreno_dev->highest_bank_bit,
 				13, 16);
 
-	/* LP DDR4 highest bank bit is different and needs to be overridden */
-	if (adreno_is_a650(adreno_dev) && of_fdt_get_ddrtype() == 0x7)
-		adreno_dev->highest_bank_bit = 15;
-	else if ((adreno_is_a610(adreno_dev) || adreno_is_a702(adreno_dev))
+	/* LP DDR4/4X highest bank bit is different and needs to be overridden */
+	if (adreno_is_a650(adreno_dev)) {
+		int ddr_type = of_fdt_get_ddrtype();
+		int hbb = a6xx_get_fdt_ddrhbb();
+
+		if (hbb >= 13 && hbb <= 16)
+			adreno_dev->highest_bank_bit = hbb;
+		else if (ddr_type == 0x6 || ddr_type == 0x7)
+			adreno_dev->highest_bank_bit = 15;
+
+		dev_info(device->dev, "a650 ubwc: ddr_type=%d hbb=%u\n",
+			 ddr_type, adreno_dev->highest_bank_bit);
+	} else if ((adreno_is_a610(adreno_dev) || adreno_is_a702(adreno_dev))
 			&& of_fdt_get_ddrtype() == 0x5) {
 		/*
 		 * LPDDR3 has multiple different highest bank bit value
@@ -443,6 +479,8 @@ static void a6xx_start(struct adreno_device *adreno_dev)
 	unsigned int uavflagprd_inv;
 	unsigned int amsbc = 0;
 	unsigned int rgb565_predicator = 0;
+	unsigned int macrotile_mode = 0;
+	unsigned int level2_swizzling_dis = 0;
 	static bool patch_reglist;
 
 	/* runtime adjust callbacks based on feature sets */
@@ -555,11 +593,14 @@ static void a6xx_start(struct adreno_device *adreno_dev)
 	case KGSL_UBWC_3_0:
 		mode = 0;
 		amsbc = 1; /* Only valid for A640 and A680 */
+		if (adreno_is_a680(adreno_dev))
+			macrotile_mode = 1;
 		break;
 	case KGSL_UBWC_4_0:
 		mode = 0;
 		rgb565_predicator = 1;
 		amsbc = 1;
+		macrotile_mode = 1;
 		break;
 	default:
 		break;
@@ -573,19 +614,24 @@ static void a6xx_start(struct adreno_device *adreno_dev)
 
 	uavflagprd_inv = (adreno_is_a650_family(adreno_dev)) ? 2 : 0;
 
-	kgsl_regwrite(device, A6XX_RB_NC_MODE_CNTL, (rgb565_predicator << 11)|
+	kgsl_regwrite(device, A6XX_RB_NC_MODE_CNTL, (level2_swizzling_dis << 12) |
+				(rgb565_predicator << 11) |
 				(upper_bit << 10) | (amsbc << 4) | (mal << 3) |
 				(lower_bit << 1) | mode);
 
-	kgsl_regwrite(device, A6XX_TPL1_NC_MODE_CNTL, (upper_bit << 4) |
-				(mal << 3) | (lower_bit << 1) | mode);
+	kgsl_regwrite(device, A6XX_TPL1_NC_MODE_CNTL, (level2_swizzling_dis << 6) |
+				(upper_bit << 4) | (mal << 3) |
+				(lower_bit << 1) | mode);
 
-	kgsl_regwrite(device, A6XX_SP_NC_MODE_CNTL, (upper_bit << 10) |
+	kgsl_regwrite(device, A6XX_SP_NC_MODE_CNTL, (level2_swizzling_dis << 12) |
+				(upper_bit << 10) |
 				(mal << 3) | (uavflagprd_inv << 4) |
 				(lower_bit << 1) | mode);
 
 	kgsl_regwrite(device, A6XX_UCHE_MODE_CNTL, (mal << 23) |
 		(lower_bit << 21));
+
+	kgsl_regwrite(device, A6XX_RBBM_NC_MODE_CNTL, macrotile_mode);
 
 	kgsl_regwrite(device, A6XX_RBBM_INTERFACE_HANG_INT_CNTL,
 				(1 << 30) | a6xx_core->hang_detect_cycles);
