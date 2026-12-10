@@ -3394,19 +3394,19 @@ dequeue_load_avg(struct cfs_rq *cfs_rq, struct sched_entity *se) { }
 static void
 rescale_entity(struct sched_entity *se, unsigned long weight, bool rel_vprot)
 {
-	unsigned long old_weight = scale_load_down(se->load.weight);
-	unsigned long new_weight = scale_load_down(weight);
+	s64 old_weight = scale_load_down(se->load.weight);
+	long new_weight = scale_load_down(weight);
 
-	if (unlikely(!new_weight))
+	if (unlikely(new_weight <= 0))
 		new_weight = 1;
 
 	se->vlag = div64_long(se->vlag * old_weight, new_weight);
 
 	if (se->rel_deadline)
-		se->deadline = div64_long(se->deadline * old_weight, new_weight);
+		se->deadline = div64_long((s64)se->deadline * old_weight, new_weight);
 
 	if (rel_vprot)
-		se->vprot = div64_long(se->vprot * old_weight, new_weight);
+		se->vprot = div64_long((s64)se->vprot * old_weight, new_weight);
 }
 
 static void reweight_entity(struct cfs_rq *cfs_rq, struct sched_entity *se,
@@ -9073,6 +9073,9 @@ again:
 
 		put_prev_entity(cfs_rq, pse);
 		set_next_entity(cfs_rq, se, true);
+	} else {
+		for_each_sched_entity(se)
+			set_protect_slice(cfs_rq_of(se), se);
 	}
 
 	goto done;
